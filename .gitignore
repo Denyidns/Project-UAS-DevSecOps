@@ -1,7 +1,37 @@
+# Environment & Secrets (JANGAN PERNAH di-commit)
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+vault_pass*
+.vault_pass
+secrets/
+credentials.json
+
+# Python & Testing
 .venv/
+venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .coverage*
+coverage.xml
 htmlcov/
+
+# Node.js / Frontend build (pencegahan sesuai standar UAS)
+node_modules/
+dist/
+build/
+*.log
+
+# Ansible temporary files
+*.retry
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
