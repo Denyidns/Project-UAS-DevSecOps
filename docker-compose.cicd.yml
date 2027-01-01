@@ -1,0 +1,54 @@
+services:
+  jenkins:
+    build:
+      context: ./cicd
+      dockerfile: Dockerfile.jenkins
+    container_name: nadi-jenkins
+    user: root
+    restart: unless-stopped
+    mem_limit: 1536m
+    ports:
+      - "127.0.0.1:8081:8080"
+      - "127.0.0.1:50000:50000"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - nadi_net
+
+  sonarqube:
+    image: sonarqube:community
+    container_name: nadi-sonarqube
+    restart: unless-stopped
+    mem_limit: 2048m
+    environment:
+      - SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true
+    ports:
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_extensions:/opt/sonarqube/extensions
+      - sonarqube_logs:/opt/sonarqube/logs
+    networks:
+      - nadi_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/api/system/status | grep -q UP || exit 1"]
+      start_period: 60s
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+networks:
+  nadi_net:
+    external: true
+    name: nadi_net
+
+volumes:
+  jenkins_home:
+    name: nadi_jenkins_home
+  sonarqube_data:
+    name: nadi_sonarqube_data
+  sonarqube_extensions:
+    name: nadi_sonarqube_extensions
+  sonarqube_logs:
+    name: nadi_sonarqube_logs
