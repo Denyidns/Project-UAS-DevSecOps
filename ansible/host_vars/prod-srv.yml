@@ -1,0 +1,2 @@
+server_role: production-app-node
+healthcheck_retries: 3

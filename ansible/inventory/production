@@ -1,0 +1,2 @@
+[production]
+prod-srv ansible_host=target-prod ansible_port=22 ansible_user=root
