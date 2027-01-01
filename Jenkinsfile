@@ -41,7 +41,7 @@ pipeline {
             steps {
                 sh '''
                     . ${VENV_DIR}/bin/activate
-                    pytest --cov=app --cov-branch --cov-report=xml:coverage.xml --cov-report=term-missing --cov-fail-under=70
+                    python -m pytest --cov=app --cov-branch --cov-report=xml:coverage.xml --cov-report=term-missing --cov-fail-under=70
                 '''
             }
             post {
@@ -59,7 +59,7 @@ pipeline {
                           -Dsonar.projectKey=${SONAR_PROJECT_KEY} \
                           -Dsonar.sources=app \
                           -Dsonar.tests=tests \
-                          -Dsonar.python.version=3.12 \
+                          -Dsonar.python.version=3.12,3.13 \
                           -Dsonar.python.coverage.reportPaths=coverage.xml
                     '''
                 }
