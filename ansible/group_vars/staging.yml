@@ -1,0 +1,5 @@
+deploy_env: staging
+app_port: 5001
+app_version: "prod"
+db_name: nadi
+container_name: nadi-staging-app

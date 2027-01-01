@@ -1,0 +1,322 @@
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-nadi}
+      MYSQL_USER: ${MYSQL_USER:-nadi}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-nadi_demo_local}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-admin_demo_local}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - nadi_net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "--protocol=TCP", "--host=127.0.0.1", "--silent", "ping"]
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  app:
+    image: nadi-app:prod
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: runtime
+    restart: unless-stopped
+    environment:
+      MYSQL_HOST: db
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-nadi}
+      MYSQL_USER: ${MYSQL_USER:-nadi}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-nadi_demo_local}
+    volumes:
+      - app_logs:/var/log/nadi
+    networks:
+      - nadi_net
+    labels:
+      co.elastic.logs/enabled: "true"
+      service.name: "nadi-app"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/health', timeout=5).close()"]
+      start_period: 15s
+      interval: 15s
+      timeout: 8s
+      retries: 3
+    depends_on:
+      db:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/nginx.conf:ro
+      - nginx_logs:/var/log/nginx
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5000}:80"
+    networks:
+      - nadi_net
+    labels:
+      co.elastic.logs/enabled: "true"
+      service.name: "nginx"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx_health > /dev/null 2>&1 || exit 1"]
+      start_period: 10s
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      app:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alert.rules.yml:/etc/prometheus/alert.rules.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    networks:
+      - nadi_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/-/healthy > /dev/null 2>&1 || exit 1"]
+      start_period: 15s
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      nginx:
+        condition: service_healthy
+
+  node-exporter:
+    image: prom/node-exporter:v1.9.0
+    restart: unless-stopped
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--path.rootfs=/rootfs"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    networks:
+      - nadi_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9100/metrics > /dev/null 2>&1 || exit 1"]
+      start_period: 10s
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  cadvisor:
+    image: ghcr.io/google/cadvisor:0.55.1
+    restart: unless-stopped
+    privileged: true
+    command:
+      - "--docker_only=true"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    networks:
+      - nadi_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz > /dev/null 2>&1 || exit 1"]
+      start_period: 15s
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.4.2
+    restart: unless-stopped
+    command:
+      - "--nginx.scrape-uri=http://nginx:80/stub_status"
+    networks:
+      - nadi_net
+    depends_on:
+      nginx:
+        condition: service_healthy
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    volumes:
+      - ./monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./secrets/discord_webhook_url:/etc/alertmanager/secrets/discord_webhook_url:ro
+      - alertmanager_data:/alertmanager
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    networks:
+      - nadi_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9093/-/healthy > /dev/null 2>&1 || exit 1"]
+      start_period: 10s
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin123}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    networks:
+      - nadi_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health > /dev/null 2>&1 || exit 1"]
+      start_period: 20s
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      prometheus:
+        condition: service_healthy
+
+  elasticsearch:
+    profiles: ["logging"]
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.1
+    restart: unless-stopped
+    mem_limit: 1536m
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    ports:
+      - "127.0.0.1:${ES_PORT:-9200}:9200"
+    networks:
+      - nadi_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"' || exit 1"]
+      start_period: 40s
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  logstash:
+    profiles: ["logging"]
+    image: docker.elastic.co/logstash/logstash:8.17.1
+    restart: unless-stopped
+    mem_limit: 1024m
+    environment:
+      - LS_JAVA_OPTS=-Xms384m -Xmx384m
+      - xpack.monitoring.enabled=false
+    volumes:
+      - ./elk/logstash/pipeline/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+    ports:
+      - "127.0.0.1:5044:5044"
+    networks:
+      - nadi_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9600/_node/stats > /dev/null 2>&1 || exit 1"]
+      start_period: 45s
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  kibana:
+    profiles: ["logging"]
+    image: docker.elastic.co/kibana/kibana:8.17.1
+    restart: unless-stopped
+    mem_limit: 1024m
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY:-nadi_devsecops_kibana_key_32chars_ok}
+    ports:
+      - "127.0.0.1:${KIBANA_PORT:-5601}:5601"
+    networks:
+      - nadi_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5601/api/status | grep -q 'available' || exit 1"]
+      start_period: 60s
+      interval: 20s
+      timeout: 10s
+      retries: 10
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  filebeat:
+    profiles: ["logging"]
+    image: docker.elastic.co/beats/filebeat:8.17.1
+    user: root
+    restart: unless-stopped
+    mem_limit: 256m
+    command: ["--strict.perms=false", "-e"]
+    volumes:
+      - ./elk/filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - nadi_net
+    depends_on:
+      logstash:
+        condition: service_healthy
+
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: test
+    networks:
+      - nadi_net
+
+networks:
+  nadi_net:
+    name: nadi_net
+    driver: bridge
+
+volumes:
+  mysql_data:
+    name: nadi_mysql_data
+  app_logs:
+    name: nadi_app_logs
+  nginx_logs:
+    name: nadi_nginx_logs
+  prometheus_data:
+    name: nadi_prometheus_data
+  alertmanager_data:
+    name: nadi_alertmanager_data
+  grafana_data:
+    name: nadi_grafana_data
+  es_data:
+    name: nadi_es_data

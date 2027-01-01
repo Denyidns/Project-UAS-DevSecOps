@@ -1,0 +1,32 @@
+---
+- name: Provision target server untuk Nadi App
+  hosts: all
+  become: true
+  tasks:
+    - name: Pastikan cache apt diperbarui (valid 1 jam agar idempotent)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Pastikan dependensi dasar terpasang
+      ansible.builtin.apt:
+        name:
+          - python3
+          - curl
+          - ca-certificates
+        state: present
+
+    - name: Pastikan direktori konfigurasi aplikasi tersedia
+      ansible.builtin.file:
+        path: /opt/nadi
+        state: directory
+        mode: "0755"
+
+    - name: Verifikasi Docker CLI tersedia di server target
+      ansible.builtin.command: docker --version
+      register: docker_version_out
+      changed_when: false
+
+    - name: Tampilkan status kesiapan server
+      ansible.builtin.debug:
+        msg: "Environment {{ deploy_env }} siap ({{ docker_version_out.stdout }})"
